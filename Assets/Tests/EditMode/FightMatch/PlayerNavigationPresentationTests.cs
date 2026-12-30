@@ -249,19 +249,67 @@ namespace FightMatch.Core.Tests
                 var operation = controller.View.Result.OriginalLookup.Record.OperationId;
                 var commit = controller.View.Result.OriginalCommitId;
                 var head = r.Head; var files = r.Files();
+                var older = head.Records.First(x => x.OperationId != operation && NavigationBindings.OperationKey(x.Intent) != null);
+                Assert.AreNotEqual(commit, older.CommitId, "Query a historical result, not the result already displayed.");
                 Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("save.operation." + operation)));
                 Assert.IsTrue(panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("save.Return")).interactable);
                 panel.Click(NavigationPanel.Row("save.history.toggle"));
-                panel.Click(NavigationPanel.Row("save.operation." + operation));
+                panel.Click(NavigationPanel.Row("save.operation." + older.OperationId));
+                Assert.AreEqual(older.OperationId, controller.View.SelectedOperationId);
+                Assert.AreEqual(operation, controller.View.Result.OriginalLookup.Record.OperationId);
+                Assert.IsTrue(panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("save.operation." + older.OperationId)).isActiveAndEnabled);
+                Assert.IsTrue(panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("save.OriginalResult")).interactable);
+                controller.Refresh();
+                Assert.IsTrue(panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("save.operation." + older.OperationId)).isActiveAndEnabled);
                 panel.Click(NavigationPanel.Row("save.OriginalResult"));
-                Assert.AreEqual(commit, controller.View.Result.OriginalCommitId); Unchanged(r, head, files);
-                panel.Click(NavigationPanel.Row("save.Return")); panel.Click(NavigationPanel.Row("navigation.Bag"));
-                Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("bag.operation." + operation)));
-                panel.Click(NavigationPanel.Row("bag.history.toggle"));
-                Assert.IsNotNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("bag.operation." + operation)));
-                panel.Click(NavigationPanel.Row("bag.history.toggle"));
-                Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("bag.operation." + operation)));
+                Committed(controller.View);
+                Assert.AreEqual(older.OperationId, controller.View.Result.OriginalLookup.Record.OperationId);
+                Assert.AreEqual(older.CommitId, controller.View.Result.OriginalCommitId);
+                Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("save.operation." + operation)),
+                    "Changing the displayed result operation must collapse history even on the same route.");
+                Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("save.OriginalResult")));
                 Unchanged(r, head, files);
+
+                panel.Click(NavigationPanel.Row("save.history.toggle"));
+                panel.Click(NavigationPanel.Row("save.operation." + operation));
+                var staleQuery = panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("save.OriginalResult")).onClick;
+                var staleToggle = panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("save.history.toggle")).onClick;
+                using (var rebound = new PlayerNavigationController(r.Player, Budget()))
+                {
+                    panel.View.Bind(rebound, panel.Localization);
+                    Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("save.operation." + operation)),
+                        "A new binding must start with collapsed history even for the same result operation.");
+                    var reboundView = rebound.View;
+                    staleQuery.Invoke(); staleToggle.Invoke();
+                    Assert.AreSame(reboundView, rebound.View);
+                    Assert.AreEqual(older.OperationId, rebound.View.Result.OriginalLookup.Record.OperationId);
+                    Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("save.OriginalResult")));
+                    Unchanged(r, head, files);
+
+                    panel.Click(NavigationPanel.Row("save.history.toggle")); panel.Click(NavigationPanel.Row("save.OriginalResult"));
+                    Assert.AreEqual(operation, rebound.View.Result.OriginalLookup.Record.OperationId);
+                    Assert.AreEqual(commit, rebound.View.Result.OriginalCommitId);
+                    Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("save.operation." + operation)));
+                    panel.Click(NavigationPanel.Row("save.history.toggle"));
+                    var previousPageQuery = panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("save.OriginalResult")).onClick;
+                    panel.Click(NavigationPanel.Row("save.Return")); panel.Click(NavigationPanel.Row("navigation.Bag"));
+                    Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("bag.operation." + operation)));
+                    panel.Click(NavigationPanel.Row("bag.history.toggle"));
+                    Assert.IsNotNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("bag.operation." + operation)));
+                    var bagView = rebound.View;
+                    previousPageQuery.Invoke();
+                    Assert.AreSame(bagView, rebound.View); Assert.AreEqual(PlayerNavigationRoute.Bag, rebound.View.Route);
+                    panel.Click(NavigationPanel.Row("bag.history.toggle"));
+                    Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("bag.operation." + operation)));
+                    panel.Click(NavigationPanel.Row("bag.history.toggle"));
+                    panel.Click(NavigationPanel.Row("bag.operation." + operation));
+                    panel.Click(NavigationPanel.Row("navigation.OriginalResult"));
+                    Committed(rebound.View);
+                    Assert.AreEqual(operation, rebound.View.Result.OriginalLookup.Record.OperationId);
+                    Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("save.operation." + operation)),
+                        "Returning from Bag must not restore the previous page's expanded history.");
+                    Unchanged(r, head, files);
+                }
             }
         }
 

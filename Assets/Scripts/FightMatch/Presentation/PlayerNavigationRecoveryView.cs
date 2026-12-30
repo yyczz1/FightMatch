@@ -31,7 +31,8 @@ namespace FightMatch.Presentation
         private int generation;
         private bool operationHistoryExpanded, scrollResetPending;
         private PlayerNavigationRoute? displayedRoute;
-        private object displayedConfirmation;
+        private string displayedOperation, displayedCandidate;
+        private long? displayedConfirmationRevision;
 
         internal void Bind(PlayerNavigationController navigation, LocalizationService service)
         {
@@ -59,10 +60,17 @@ namespace FightMatch.Presentation
         { bindings.Row(textTemplate, parent, FightMatchViewId.Row(identity), localization, key, args); }
         internal void Render(NavigationView view)
         {
-            if (displayedRoute != view.Route || !ReferenceEquals(displayedConfirmation, view.Confirmation))
+            // Confirmation is a fresh read-model wrapper even when only the selected history row changes.
+            var operation = view.Route == PlayerNavigationRoute.CommittedResult ? view.Result?.OriginalLookup?.Record?.OperationId :
+                view.Read?.Application.PendingOperationId ?? view.Confirmation?.OperationId;
+            var candidate = view.Route == PlayerNavigationRoute.Recovery ? view.SelectedCommitId : null;
+            long? confirmationRevision = view.Route == PlayerNavigationRoute.Confirmation ? view.Context.Revision : (long?)null;
+            if (displayedRoute != view.Route || displayedOperation != operation || displayedCandidate != candidate ||
+                displayedConfirmationRevision != confirmationRevision)
             {
                 operationHistoryExpanded = false; scrollResetPending = true;
-                displayedRoute = view.Route; displayedConfirmation = view.Confirmation;
+                displayedRoute = view.Route; displayedOperation = operation; displayedCandidate = candidate;
+                displayedConfirmationRevision = confirmationRevision;
             }
             bindings.Dispose();
             confirmationRoot.SetActive(false); recoveryRoot.SetActive(false);
@@ -217,7 +225,8 @@ namespace FightMatch.Presentation
         {
             generation++;
             if (localization != null) localization.LocaleChanged -= OnLocaleChanged;
-            operationHistoryExpanded = false; scrollResetPending = false; displayedRoute = null; displayedConfirmation = null;
+            operationHistoryExpanded = false; scrollResetPending = false; displayedRoute = null;
+            displayedOperation = displayedCandidate = null; displayedConfirmationRevision = null;
             bindings.Dispose();
             controller = null; localization = null;
             if (confirmationRoot != null) confirmationRoot.SetActive(false);
