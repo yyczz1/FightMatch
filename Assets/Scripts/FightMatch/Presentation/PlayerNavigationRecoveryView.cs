@@ -29,6 +29,10 @@ namespace FightMatch.Presentation
         private PlayerNavigationController controller;
         private LocalizationService localization;
         private int generation;
+        private bool operationHistoryExpanded, scrollResetPending;
+        private PlayerNavigationRoute? displayedRoute;
+        private string displayedOperation, displayedCandidate;
+        private long? displayedConfirmationRevision;
 
         internal void Bind(PlayerNavigationController navigation, LocalizationService service)
         {
@@ -40,8 +44,10 @@ namespace FightMatch.Presentation
                 recoverySafeActions == null || recoveryDangerActions == null || confirmationTitle == null || recoveryTitle == null ||
                 confirmationStatus == null || recoveryStatus == null)
                 throw new InvalidOperationException("Recovery panel bindings are incomplete.");
+            localization.LocaleChanged += OnLocaleChanged;
             generation++;
         }
+        private void OnLocaleChanged(LocaleId locale) { scrollResetPending = true; }
         internal void ClearBindings() { bindings.Dispose(); }
         private void Action(NavigationView view, UnityEngine.UI.Button button, PlayerNavigationAction action, string key)
         {
@@ -54,6 +60,18 @@ namespace FightMatch.Presentation
         { bindings.Row(textTemplate, parent, FightMatchViewId.Row(identity), localization, key, args); }
         internal void Render(NavigationView view)
         {
+            // Confirmation is a fresh read-model wrapper even when only the selected history row changes.
+            var operation = view.Route == PlayerNavigationRoute.CommittedResult ? view.Result?.OriginalLookup?.Record?.OperationId :
+                view.Read?.Application.PendingOperationId ?? view.Confirmation?.OperationId;
+            var candidate = view.Route == PlayerNavigationRoute.Recovery ? view.SelectedCommitId : null;
+            long? confirmationRevision = view.Route == PlayerNavigationRoute.Confirmation ? view.Context.Revision : (long?)null;
+            if (displayedRoute != view.Route || displayedOperation != operation || displayedCandidate != candidate ||
+                displayedConfirmationRevision != confirmationRevision)
+            {
+                operationHistoryExpanded = false; scrollResetPending = true;
+                displayedRoute = view.Route; displayedOperation = operation; displayedCandidate = candidate;
+                displayedConfirmationRevision = confirmationRevision;
+            }
             bindings.Dispose();
             confirmationRoot.SetActive(false); recoveryRoot.SetActive(false);
             foreach (var button in new[] { confirmButton, endButton, returnButton, resumeObservedButton, retryButton,
@@ -110,6 +128,9 @@ namespace FightMatch.Presentation
                     Action(view, confirmButton, PlayerNavigationAction.Confirm, value.Kind == PlayerNavigationDraftKind.Formation ?
                         "fm.party.change.confirm_button" : "fm.common.action.confirm");
                 }
+                bindings.CloneButton(buttonTemplate, confirmationActions, FightMatchViewId.Row("save.Cancel"), localization,
+                    "fm.common.action.cancel", controller.ActionHandler(PlayerNavigationAction.Cancel), view.ReasonFor(PlayerNavigationAction.Cancel),
+                    NavigationBindings.ReasonKey(NavigationReasonDomain.Recovery, view.ReasonFor(PlayerNavigationAction.Cancel)));
             }
             else if (view.Route == PlayerNavigationRoute.CommittedResult)
             {
@@ -151,24 +172,47 @@ namespace FightMatch.Presentation
                 Action(view, refreshButton, PlayerNavigationAction.Refresh, "fm.save_recovery.refresh_button");
                 bindings.Button(endReviewButton, localization, "fm.save_recovery.review_end_button", controller.NavigationHandler(new PlayerNavigationTarget { Kind = PlayerNavigationTargetKind.EndConfirmation }));
             }
-            if (app?.IsPublishedHeadVerified == true)
+            if (!confirmation && app?.IsPublishedHeadVerified == true)
             {
-                foreach (var record in app.PublishedSnapshot.Records)
+                bindings.CloneButton(buttonTemplate, choices, FightMatchViewId.Row("save.history.toggle"), localization,
+                    operationHistoryExpanded ? "fm.common.action.close" : "fm.history.title", () => {
+                        operationHistoryExpanded = !operationHistoryExpanded; scrollResetPending = true; Render(controller.View);
+                    });
+                if (operationHistoryExpanded)
                 {
-                    var recordKey = NavigationBindings.OperationKey(record.Intent);
-                    if (recordKey == null) continue;
-                    bindings.CloneButton(buttonTemplate, choices, FightMatchViewId.Row("save.operation." + record.OperationId), localization,
-                        recordKey,
-                        controller.NavigationHandler(new PlayerNavigationTarget { Kind = PlayerNavigationTargetKind.OriginalOperation, OperationId = record.OperationId }));
+                    foreach (var record in app.PublishedSnapshot.Records)
+                    {
+                        var recordKey = NavigationBindings.OperationKey(record.Intent);
+                        if (recordKey == null) continue;
+                        bindings.CloneButton(buttonTemplate, choices, FightMatchViewId.Row("save.operation." + record.OperationId), localization,
+                            recordKey,
+                            controller.NavigationHandler(new PlayerNavigationTarget { Kind = PlayerNavigationTargetKind.OriginalOperation, OperationId = record.OperationId }));
+                    }
+                    var currentGeneration = generation;
+                    var intent = controller.ActionHandler(PlayerNavigationAction.SelectOriginalOperation);
+                    bindings.CloneButton(buttonTemplate, choices, FightMatchViewId.Row("save.OriginalResult"), localization,
+                        "fm.save_recovery.lookup_button", () => { if (currentGeneration == generation) intent(); },
+                        view.ReasonFor(PlayerNavigationAction.SelectOriginalOperation),
+                        NavigationBindings.ReasonKey(NavigationReasonDomain.Recovery, view.ReasonFor(PlayerNavigationAction.SelectOriginalOperation)));
                 }
-                var currentGeneration = generation;
-                var intent = controller.ActionHandler(PlayerNavigationAction.SelectOriginalOperation);
-                bindings.CloneButton(buttonTemplate, choices, FightMatchViewId.Row("save.OriginalResult"), localization,
-                    "fm.save_recovery.lookup_button", () => { if (currentGeneration == generation) intent(); },
-                    view.ReasonFor(PlayerNavigationAction.SelectOriginalOperation),
-                    NavigationBindings.ReasonKey(NavigationReasonDomain.Recovery, view.ReasonFor(PlayerNavigationAction.SelectOriginalOperation)));
+            }
+            foreach (var text in parent.GetComponentsInChildren<LocalizedTmpText>(true))
+            {
+                var element = text.GetComponent<UnityEngine.UI.LayoutElement>();
+                if (element != null) { element.minHeight = 0; element.preferredHeight = -1; }
+                if (text.Target != null) text.Target.alignment = TMPro.TextAlignmentOptions.TopLeft;
             }
             (confirmation ? confirmationRoot : recoveryRoot).SetActive(true);
+        }
+        private void LateUpdate()
+        {
+            if (!scrollResetPending || controller == null) return;
+            var root = confirmationRoot.activeInHierarchy ? confirmationRoot : recoveryRoot.activeInHierarchy ? recoveryRoot : null;
+            if (root == null) return;
+            Canvas.ForceUpdateCanvases();
+            var scroll = root.GetComponentInChildren<UnityEngine.UI.ScrollRect>();
+            if (scroll == null || scroll.viewport == null || scroll.viewport.rect.height <= 0) return;
+            scroll.StopMovement(); scroll.verticalNormalizedPosition = 1; scrollResetPending = false;
         }
         internal static string PendingOperationKey(NavigationView view)
         {
@@ -180,6 +224,9 @@ namespace FightMatch.Presentation
         public void Unbind()
         {
             generation++;
+            if (localization != null) localization.LocaleChanged -= OnLocaleChanged;
+            operationHistoryExpanded = false; scrollResetPending = false; displayedRoute = null;
+            displayedOperation = displayedCandidate = null; displayedConfirmationRevision = null;
             bindings.Dispose();
             controller = null; localization = null;
             if (confirmationRoot != null) confirmationRoot.SetActive(false);

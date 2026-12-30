@@ -45,6 +45,7 @@ namespace FightMatch.Presentation
         private PlayerNavigationController controller;
         private LocalizationService localization;
         private int generation;
+        private bool operationHistoryExpanded;
         public PlayerNavigationController Controller => controller;
 
         internal void Bind(PlayerNavigationController navigation, LocalizationService service)
@@ -76,6 +77,7 @@ namespace FightMatch.Presentation
         internal void Render(NavigationView view)
         {
             if (controller == null) return;
+            if (view.Route != PlayerNavigationRoute.Bag) operationHistoryExpanded = false;
             bindings.Dispose();
             foreach (var section in new[] { mapSection, partySection, inventorySection, preparationSection, craftSection })
                 section.gameObject.SetActive(false);
@@ -211,7 +213,13 @@ namespace FightMatch.Presentation
                         CharacterId = view.Context.SelectedCharacterId ?? learner.CharacterId, DefinitionId = card.Id }));
             if (progress.Learning != null)
             {
-                Row(preparationSection, "teaching.Explanation", teaching.ExplanationTextKey);
+                var explanation = bindings.Clone(textTemplate.gameObject, preparationSection, FightMatchViewId.Row("teaching.Explanation"));
+                var explanationText = explanation.GetComponent<LocalizedTmpText>();
+                var layout = explanation.GetComponent<UnityEngine.UI.LayoutElement>();
+                if (layout != null) { layout.minHeight = 0; layout.preferredHeight = -1; }
+                explanationText.Target.alignment = TMPro.TextAlignmentOptions.TopLeft;
+                bindings.Text(explanationText, localization, teaching.ExplanationTextKey);
+                explanation.SetActive(true);
                 if (progress.Explanation == null)
                     bindings.CloneButton(buttonTemplate, preparationSection, FightMatchViewId.Row("teaching.Explain"), localization,
                         "fm.teaching.taunt.explanation_confirm", controller.NavigationHandler(new PlayerNavigationTarget {
@@ -311,6 +319,11 @@ namespace FightMatch.Presentation
             Characters(view, inventorySection);
             Page(craftButton, PlayerNavigationTargetKind.CraftList, "fm.crafting.title");
             Equipment(view, inventorySection);
+            bindings.CloneButton(buttonTemplate, inventorySection, FightMatchViewId.Row("bag.history.toggle"), localization,
+                operationHistoryExpanded ? "fm.common.action.close" : "fm.history.title", () => {
+                    operationHistoryExpanded = !operationHistoryExpanded; Render();
+                });
+            if (!operationHistoryExpanded) return;
             foreach (var record in view.Read.Head.Records)
             {
                 var operationKey = NavigationBindings.OperationKey(record.Intent);
@@ -352,6 +365,7 @@ namespace FightMatch.Presentation
         public void Unbind()
         {
             generation++;
+            operationHistoryExpanded = false;
             bindings.Dispose();
             if (controller != null) controller.Changed -= Render;
             detail?.Unbind(); recovery?.Unbind();

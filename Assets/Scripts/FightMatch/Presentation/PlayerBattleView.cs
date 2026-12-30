@@ -26,6 +26,8 @@ namespace FightMatch.Presentation
         private long referenceEpoch;
         private UnityEngine.UI.Button settlementButton;
         private bool settlementAvailable, settlementRevealPending;
+        private bool commandsResetPending;
+        private string displayedAttempt;
         [SerializeField] private UnityEngine.UI.Button buttonTemplate;
         [SerializeField] private LocalizedTmpText textTemplate;
         private readonly List<GameObject> rows = new List<GameObject>();
@@ -94,6 +96,7 @@ namespace FightMatch.Presentation
             renderEpoch++;
             displayedDialog = null; dialogScrollResetPending = false;
             settlementButton = null; settlementAvailable = false; settlementRevealPending = false;
+            commandsResetPending = false; displayedAttempt = null;
             if (localization != null) localization.LocaleChanged -= OnLocaleChanged;
             var owner = Controller; var page = Page;
             if (owner != null) owner.Changed -= Render;
@@ -207,11 +210,16 @@ namespace FightMatch.Presentation
             if (Controller == null) return;
             if (!Controller.Owns(Page)) { Unbind(); return; }
             renderEpoch++; var view = Controller.View; var context = view.Context; var battle = view.Battle;
+            var attempt = battle.BattleSnapshot?.Baseline.Entry.AttemptId;
+            if (displayedAttempt != attempt)
+            {
+                displayedAttempt = attempt;
+                commandsResetPending = attempt != null;
+            }
             var pendingVictory = battle.BattleSnapshot?.Phase == BattlePhase.WonPendingSettlement;
             if (pendingVictory) new BattleTextLine("fm.victory.pending.title").Bind(headline, localization);
             else if (view.Route == PlayerBattleRoute.Result) ResultTitle(view.Receipt, false).Bind(headline, localization);
             else if (view.Route == PlayerBattleRoute.Recovery) BattleText.Hide(headline);
-            else if (battle.BattleSnapshot != null) BattleText.Phase(localization, battle.BattleSnapshot.Phase).Bind(headline, localization);
             else BattleText.Hide(headline);
             RenderHud(view); ClearRows();
             dialogRoot.SetActive(false); recoveryRoot.SetActive(false);
@@ -233,7 +241,8 @@ namespace FightMatch.Presentation
                     (c, p) => c.PreviewEnd(p, CandidateApplicationKind.ExitAttempt, context), view.Read.Lifecycle?.Exit.IsAvailable == true);
                 Button(actions, Row("battle-restart"), "fm.operation.restart_attempt",
                     (c, p) => c.PreviewEnd(p, CandidateApplicationKind.RestartAttempt, context), supported && view.Read.Lifecycle?.Restart.IsAvailable == true);
-                settlementButton = Button(actions, "fm.action.victory.settle", "fm.victory.settle.button", (c, p) => c.Settle(p, context), supported && view.CanSettle);
+                if (pendingVictory)
+                    settlementButton = Button(actions, "fm.action.victory.settle", "fm.victory.settle.button", (c, p) => c.Settle(p, context), supported && view.CanSettle);
                 if (pendingVictory && !view.CanSettle)
                 {
                     if (battle.PresentationToken != null) Text(battleNotices, Row("settlement-pending"), "fm.victory.playback_pending");
@@ -418,6 +427,16 @@ namespace FightMatch.Presentation
         private void LateUpdate()
         {
             RestoreDialogScroll();
+            if (commandsResetPending && Controller != null && Controller.Owns(Page))
+            {
+                Canvas.ForceUpdateCanvases();
+                var commands = actions.GetComponentInParent<UnityEngine.UI.ScrollRect>(true);
+                if (commands != null && commands.viewport != null && commands.viewport.rect.width > 0)
+                {
+                    commands.StopMovement(); commands.horizontalNormalizedPosition = 0;
+                    commandsResetPending = false;
+                }
+            }
             if (!settlementRevealPending || Controller == null) return;
             var owner = Controller; var page = Page;
             Canvas.ForceUpdateCanvases();

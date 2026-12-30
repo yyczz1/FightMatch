@@ -100,8 +100,8 @@ namespace FightMatch.Presentation
             {
                 var breathing = Mathf.Max(0, (height - 920 * k) / 2);
                 var deficit = Mathf.Clamp(920 * k - height, 0, 108 * k);
-                var stageHeight = 166 * k - Mathf.Min(deficit, 70 * k);
-                var hudHeight = 142 * k - Mathf.Min(Mathf.Max(deficit - 70 * k, 0), 38 * k);
+                var stageHeight = 112 * k - Mathf.Min(deficit, 16 * k);
+                var hudHeight = 220 * k - Mathf.Max(deficit - 16 * k, 0);
                 var left = (width - board) / 2;
                 Fill(screenLayer);
                 Box(topBar, left, breathing, board, 56 * k, k);
@@ -115,12 +115,12 @@ namespace FightMatch.Presentation
                     Box(viewport, left, pageTop, board, pageHeight, k);
                 Box(battleContent, left, pageTop, board, pageHeight);
                 Box(stage, 0, 0, board, stageHeight, k);
-                Box(battleStatus, 0, stageHeight, board, 48 * k, k);
-                Box(boardRegion, 0, stageHeight + 48 * k, board, board);
-                Box(bottomHud, 0, stageHeight + 48 * k + board, board, hudHeight);
+                Box(battleStatus, 0, stageHeight, board, 24 * k, k);
+                Box(boardRegion, 0, stageHeight + 24 * k, board, board);
+                Box(bottomHud, 0, stageHeight + 24 * k + board, board, hudHeight);
                 Fill(normalHudRoot);
-                Box(normalStatusViewport, 0, 0, board, hudHeight - 80 * k, k);
-                Box(normalMainRow, 0, hudHeight - 80 * k, board, 72 * k, k);
+                Box(normalStatusViewport, 0, 0, board, hudHeight - 108 * k, k);
+                Box(normalMainRow, 0, hudHeight - 108 * k, board, 100 * k, k);
                 Box(historyDrawerRoot, 0, 0, board, hudHeight, k);
                 Box(referenceDrawerRoot, 0, 0, board, hudHeight, k);
                 var panelWidth = Mathf.Min(476, width - 64);

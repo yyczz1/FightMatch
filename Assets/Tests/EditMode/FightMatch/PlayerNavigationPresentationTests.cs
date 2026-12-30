@@ -16,6 +16,303 @@ namespace FightMatch.Core.Tests
 {
     public sealed class PlayerNavigationPresentationTests
     {
+        [Test]
+        public void CH1_UI_LevelFourCanGrowThroughNormalSettlementAndReenterTeachingWithoutAnotherGift()
+        {
+            var bytes = System.IO.File.ReadAllBytes("Generated/FightMatch/Localization/ChapterOneTrial-r3/fm-text-v1.json");
+            Assert.IsTrue(FightMatch.Host.FightMatchLocalizationCatalogParser.TryParse(bytes,
+                FightMatch.Content.PublishedContentCodec.Sha256(bytes), 310, out var source, out var error), error);
+            // Reuse G01's isolated authoring input; no production profile or intermediate XP is edited.
+            using (var r = new ChapterTeachingRig(new ChapterTeachingFixture(initiallyOpenBoss: true,
+                initialWarriorLevel: 4, earlyMageCardReward: true)))
+            using (var controller = new PlayerNavigationController(r.Session, Budget(), () => Budget()))
+            using (var font = new ChapterTransientTestFont())
+            using (var panel = new NavigationPanel(controller, font.BindRoot))
+            {
+                panel.View.Bind(controller, new LocalizationService(source, SystemLanguage.English));
+                var settledAttempts = new HashSet<string>(StringComparer.Ordinal);
+                Action winOpenLevel = () => {
+                    Assert.Less(settledAttempts.Count, 16, "Bound normal settlements; stop as soon as Warrior reaches Lv5.");
+                    panel.Click(NavigationPanel.Row("navigation.MapAdventure")); panel.Click("fm.action.map.level01");
+                    Assert.AreEqual(PlayerNavigationRoute.Preparation, controller.View.Route);
+                    Assert.AreEqual(ChapterTeachingFixture.LevelId(1), controller.View.Context.LevelId);
+                    var before = r.Head; var beforeWarrior = before.Business.Roster.Find(r.WarriorId);
+                    var files = CopyFiles(r.Storage.Files);
+                    panel.Click("fm.action.entry.enter");
+                    Assert.AreSame(before, r.Head); SameFiles(files, r.Storage.Files);
+                    Assert.IsNotNull(controller.View.HostRequest);
+                    Assert.AreEqual(PlayerNavigationTargetKind.BattleSelectionRequested, controller.View.HostRequest.Kind);
+                    using (var battle = new PlayerBattleController(r.Session, r.Battle, Budget(), () => Time(), () => Budget()))
+                    {
+                        var entry = battle.AcceptHost(controller.View.HostRequest);
+                        Assert.IsNotNull(entry.Result, entry.Status); Is(entry.Result);
+                        Assert.AreEqual(PlayerBattleRoute.Battle, entry.Route);
+                    }
+                    var attempt = r.Head.Business.ActiveHistory.CurrentRun.Baseline.Entry.AttemptId;
+                    Assert.IsTrue(settledAttempts.Add(attempt), "Every round must be a new normal attempt.");
+                    // Production attack and settlement harness, not a simulated reward or a device/gesture claim.
+                    r.Win(); r.Settle();
+                    Assert.IsNull(r.Head.Business.ActiveHistory); Assert.IsNull(r.Head.Continuation);
+                    var after = r.Head.Business.Roster.Find(r.WarriorId);
+                    Assert.AreEqual(beforeWarrior.BaseRewards.Count + 1, after.BaseRewards.Count);
+                    var reward = after.BaseRewards.Single(x => x.AttemptId == attempt);
+                    Assert.IsTrue(reward.Amount > 0, "The settled attempt must award real Warrior experience.");
+                    Assert.IsTrue(after.Level > beforeWarrior.Level ||
+                        after.Level == beforeWarrior.Level && after.Experience > beforeWarrior.Experience,
+                        "Each normal settlement must advance Warrior growth, including the level boundary.");
+                    controller.Refresh();
+                };
+                winOpenLevel();
+                var warriorBeforeCards = r.Head.Business.Roster.Find(r.WarriorId);
+                Assert.AreEqual(4, (int)warriorBeforeCards.Level);
+                panel.Click(NavigationPanel.Row("navigation.Team")); panel.Click(FightMatchViewId.Member(r.MageId));
+                panel.Click(NavigationPanel.Row("navigation.MapAdventure"));
+                var bossButton = NavigationPanel.Row("level." + FightMatch.Presentation.PlayerNavigationView.Key(
+                    r.Fixture.Publication.Binding.PackageId, r.Fixture.Publication.Binding.ContentFingerprint,
+                    r.LevelBinding.LevelId, r.LevelBinding.CanonicalLevelVersion));
+                panel.Click(bossButton);
+                Assert.AreEqual(PlayerNavigationRoute.CommittedResult, controller.View.Route);
+                panel.Click(NavigationPanel.Row("save.Return"));
+                Assert.AreEqual("TeachingLearningRequired", controller.View.TeachingAdmissionReason);
+                var originalGift = controller.View.Teaching.Gift.OperationId;
+                Assert.AreEqual(1, (int)r.CertificateCount);
+                Assert.IsFalse(panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("teaching.Learn")).interactable);
+                Assert.IsNull(r.Head.Business.ActiveHistory);
+
+                // G01 already covers the exact card quote and bilingual matrix; here retain its Mage selection
+                // while proving that the under-level Warrior can leave, grow normally and return to learning.
+                var card = r.Fixture.Publication.Definitions.GetPermanentDefinitions().Records.Single(x =>
+                    x.Kind == CandidatePermanentDefinitionKind.Card);
+                panel.Click(NavigationPanel.Row("teaching.Card." + card.Id));
+                panel.Find<TMPro.TMP_InputField>(NavigationPanel.Row("permanent.Quantity")).text = "3";
+                panel.Click(NavigationPanel.Row("permanent.Preview"));
+                Assert.AreEqual(r.MageId, controller.View.Confirmation.Quote.CharacterId);
+                panel.Click(NavigationPanel.Row("save.Confirm")); panel.Click(NavigationPanel.Row("save.Return"));
+                Assert.AreEqual(warriorBeforeCards.Level, r.Head.Business.Roster.Find(r.WarriorId).Level);
+                Assert.AreEqual(warriorBeforeCards.Experience, r.Head.Business.Roster.Find(r.WarriorId).Experience);
+                Assert.AreEqual(0, (int)r.Head.Business.Inventory.Holdings.Single(x => x.ItemId == card.Id).T);
+                Assert.IsFalse(panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("teaching.Learn")).interactable);
+                while (r.Head.Business.Roster.Find(r.WarriorId).Level < 5) winOpenLevel();
+                Assert.AreEqual(5, (int)r.Head.Business.Roster.Find(r.WarriorId).Level);
+                Assert.Greater(settledAttempts.Count, 1, "Returning alone is not evidence of normal growth.");
+
+                var grown = r.Head; var grownFiles = CopyFiles(r.Storage.Files);
+                panel.Click(NavigationPanel.Row("navigation.MapAdventure")); panel.Click(bossButton);
+                Assert.AreEqual(PlayerNavigationRoute.Preparation, controller.View.Route);
+                Assert.AreEqual(r.LevelBinding.LevelId, controller.View.Context.LevelId);
+                Assert.AreSame(grown, r.Head); SameFiles(grownFiles, r.Storage.Files);
+                Assert.AreEqual(originalGift, controller.View.Teaching.Gift.OperationId);
+                Assert.AreEqual(1, r.Head.Business.Progression.GetPermanentEffects().Count(x =>
+                    x.Quote.Kind == CandidatePermanentKind.BeginTeachingGift));
+                Assert.AreEqual(1, (int)r.CertificateCount);
+                Assert.AreEqual("TeachingLearningRequired", controller.View.TeachingAdmissionReason);
+                Assert.IsTrue(panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("teaching.Learn")).interactable);
+                Assert.IsFalse(panel.Find<UnityEngine.UI.Button>("fm.action.entry.enter").interactable);
+                Assert.IsNull(r.Head.Business.ActiveHistory);
+
+                panel.Click(NavigationPanel.Row("teaching.Learn")); panel.Click(NavigationPanel.Row("permanent.Preview"));
+                Assert.AreEqual(CandidatePermanentKind.LearnSkill, controller.View.Confirmation.Quote.Kind);
+                Assert.AreEqual(r.WarriorId, controller.View.Confirmation.Quote.CharacterId);
+                panel.Click(NavigationPanel.Row("save.Cancel"));
+                Assert.AreSame(grown, r.Head); SameFiles(grownFiles, r.Storage.Files);
+                Assert.IsNull(controller.View.Teaching.Learning);
+                panel.Click(NavigationPanel.Row("teaching.Learn")); panel.Click(NavigationPanel.Row("permanent.Preview"));
+                panel.Click(NavigationPanel.Row("save.Confirm")); panel.Click(NavigationPanel.Row("save.Return"));
+                Assert.AreEqual(r.WarriorId, controller.View.Teaching.Learning.Quote.CharacterId);
+                Assert.AreEqual(1, r.Head.Business.Progression.GetPermanentEffects().Count(x =>
+                    x.Quote.Kind == CandidatePermanentKind.LearnSkill));
+                Assert.AreEqual(originalGift, controller.View.Teaching.Gift.OperationId);
+                Assert.AreEqual(0, (int)r.CertificateCount);
+                Assert.AreEqual("TeachingExplanationRequired", controller.View.TeachingAdmissionReason);
+                Assert.IsNull(controller.View.Teaching.Explanation); Assert.IsNull(r.Head.Business.ActiveHistory);
+                Assert.IsFalse(panel.Find<UnityEngine.UI.Button>("fm.action.entry.enter").interactable);
+            }
+        }
+
+        [Test]
+        public void CH1_UI_TeachingExplanationFitsActualBilingualTextWithoutCoveringAdjacentActions()
+        {
+            var bytes = System.IO.File.ReadAllBytes("Generated/FightMatch/Localization/ChapterOneTrial-r3/fm-text-v1.json");
+            Assert.IsTrue(FightMatch.Host.FightMatchLocalizationCatalogParser.TryParse(bytes,
+                FightMatch.Content.PublishedContentCodec.Sha256(bytes), 310, out var source, out var error), error);
+            using (var r = new ChapterTeachingRig(new ChapterTeachingFixture(initiallyOpenBoss: true)))
+            {
+                r.Gift(); r.Learn();
+                var head = r.Head; var files = CopyFiles(r.Storage.Files);
+                using (var controller = new PlayerNavigationController(r.Session, Budget()))
+                using (var font = new ChapterTransientTestFont())
+                using (var panel = new NavigationPanel(controller, root => {
+                    font.BindRoot(root);
+                    var canvas = root.GetComponentInChildren<Canvas>(true);
+                    canvas.GetComponent<UnityEngine.UI.CanvasScaler>().enabled = false;
+                    canvas.renderMode = RenderMode.WorldSpace; canvas.transform.localScale = Vector3.one; canvas.scaleFactor = 1;
+                    var fitter = root.GetComponentInChildren<SafeAreaFitter>(true); fitter.enabled = false;
+                    var safe = (RectTransform)fitter.transform; safe.anchorMin = safe.anchorMax = Vector2.zero;
+                    safe.sizeDelta = new Vector2(508, 920);
+                }))
+                {
+                    var localization = new LocalizationService(source, SystemLanguage.English);
+                    panel.View.Bind(controller, localization);
+                    controller.NavigationHandler(new PlayerNavigationTarget { Kind = PlayerNavigationTargetKind.Preparation,
+                        LevelId = r.LevelBinding.LevelId, LevelVersion = r.LevelBinding.CanonicalLevelVersion,
+                        Binding = r.Fixture.Publication.Binding })();
+                    Assert.AreEqual("TeachingExplanationRequired", controller.View.TeachingAdmissionReason);
+                    foreach (var locale in new[] { LocaleId.En, LocaleId.ZhHans })
+                    {
+                        localization.SetLocale(locale); Canvas.ForceUpdateCanvases();
+                        var explanation = panel.Find<LocalizedTmpText>(NavigationPanel.Row("teaching.Explanation"));
+                        Assert.IsNull(explanation.DiagnosticCode);
+                        Assert.AreEqual(localization.Resolve("fm.ch1.tutorial.taunt.explanation", null).Text, explanation.Target.text);
+                        Assert.Greater(explanation.Target.text.Length, 80, "Use the real long explanation, not a shortened test label.");
+                        explanation.Target.ForceMeshUpdate(true);
+                        Assert.GreaterOrEqual(explanation.Target.rectTransform.rect.height + .1f, explanation.Target.preferredHeight);
+                        var parent = (RectTransform)explanation.transform.parent;
+                        Func<RectTransform, Rect> bounds = rect => {
+                            var corners = new Vector3[4]; rect.GetWorldCorners(corners);
+                            var lower = parent.InverseTransformPoint(corners[0]); var upper = parent.InverseTransformPoint(corners[2]);
+                            return Rect.MinMaxRect(lower.x, lower.y, upper.x, upper.y);
+                        };
+                        var body = bounds(explanation.Target.rectTransform);
+                        var cards = parent.GetComponentsInChildren<FightMatchViewId>().Where(x =>
+                            x.Id.StartsWith(NavigationPanel.Row("teaching.Card."), StringComparison.Ordinal)).ToArray();
+                        Assert.IsNotEmpty(cards);
+                        foreach (var card in cards) Assert.GreaterOrEqual(bounds((RectTransform)card.transform).yMin, body.yMax,
+                            "Explanation must start below the experience-card controls.");
+                        var acknowledge = panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("teaching.Explain"));
+                        Assert.GreaterOrEqual(body.yMin, bounds((RectTransform)acknowledge.transform).yMax,
+                            "The complete explanation must end before its acknowledgment control.");
+                        var scroll = parent.GetComponentInParent<UnityEngine.UI.ScrollRect>(true);
+                        scroll.StopMovement(); scroll.verticalNormalizedPosition = 0; Canvas.ForceUpdateCanvases();
+                        var visible = new Vector3[4]; ((RectTransform)acknowledge.transform).GetWorldCorners(visible);
+                        foreach (var corner in visible)
+                        {
+                            var point = scroll.viewport.InverseTransformPoint(corner);
+                            Assert.GreaterOrEqual(point.y, scroll.viewport.rect.yMin - .1f);
+                            Assert.LessOrEqual(point.y, scroll.viewport.rect.yMax + .1f);
+                        }
+                        Assert.AreSame(head, r.Head); SameFiles(files, r.Storage.Files);
+                    }
+                    panel.Click(NavigationPanel.Row("teaching.Explain")); panel.Click(NavigationPanel.Row("permanent.Preview"));
+                    var preview = panel.Find<LocalizedTmpText>(NavigationPanel.Row("save.TeachingExplanation"));
+                    Canvas.ForceUpdateCanvases(); preview.Target.ForceMeshUpdate(true);
+                    Assert.GreaterOrEqual(preview.Target.rectTransform.rect.height + .1f, preview.Target.preferredHeight);
+                    panel.Click(NavigationPanel.Row("save.Cancel"));
+                    Assert.IsNull(controller.View.Teaching.Explanation); Assert.IsNull(r.Head.Business.ActiveHistory);
+                    Assert.AreSame(head, r.Head); SameFiles(files, r.Storage.Files);
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CH1_UI_FormationPreviewFitsBothLanguagesAndCancelsWithoutWrites()
+        {
+            using (var r = new NavigationRig())
+            using (var controller = new PlayerNavigationController(r.Player, Budget()))
+            using (var panel = new NavigationPanel(controller))
+            {
+                yield return null; yield return null;
+                panel.Click(NavigationPanel.Row("navigation.Team"));
+                panel.Find<TMPro.TMP_Dropdown>(NavigationPanel.Row("party.slot.front")).value = 0;
+                panel.Find<TMPro.TMP_Dropdown>(NavigationPanel.Row("party.slot.middle")).value = 1;
+                var head = r.Head; var files = r.Files();
+                panel.Click("fm.action.party.confirm");
+                foreach (var locale in new[] { LocaleId.En, LocaleId.ZhHans })
+                {
+                    panel.Localization.SetLocale(locale); Canvas.ForceUpdateCanvases();
+                    var body = panel.Find<LocalizedTmpText>(NavigationPanel.Row("save.FormationChange")).Target;
+                    body.ForceMeshUpdate(true);
+                    Assert.GreaterOrEqual(body.rectTransform.rect.height + .1f, body.preferredHeight, body.text);
+                    foreach (var record in head.Records)
+                        Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("save.operation." + record.OperationId)));
+                    Assert.IsTrue(panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("save.Cancel")).interactable);
+                    Assert.IsTrue(panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("save.Confirm")).interactable);
+                    Unchanged(r, head, files);
+                }
+                panel.Click(NavigationPanel.Row("save.Cancel"));
+                Assert.AreEqual(PlayerNavigationRoute.Team, controller.View.Route); Unchanged(r, head, files);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CH1_UI_ResultAndBagHistoryStayCollapsedUntilRequestedAndQueryTheSelectedOperation()
+        {
+            using (var r = new NavigationRig())
+            using (var controller = new PlayerNavigationController(r.Player, Budget()))
+            using (var panel = new NavigationPanel(controller))
+            {
+                yield return null; yield return null;
+                panel.Click(NavigationPanel.Row("navigation.Team"));
+                panel.Find<TMPro.TMP_Dropdown>(NavigationPanel.Row("party.slot.front")).value = 0;
+                panel.Find<TMPro.TMP_Dropdown>(NavigationPanel.Row("party.slot.middle")).value = 1;
+                panel.Click("fm.action.party.confirm"); panel.Click(NavigationPanel.Row("save.Confirm"));
+                Committed(controller.View);
+                var operation = controller.View.Result.OriginalLookup.Record.OperationId;
+                var commit = controller.View.Result.OriginalCommitId;
+                var head = r.Head; var files = r.Files();
+                var older = head.Records.First(x => x.OperationId != operation && NavigationBindings.OperationKey(x.Intent) != null);
+                Assert.AreNotEqual(commit, older.CommitId, "Query a historical result, not the result already displayed.");
+                Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("save.operation." + operation)));
+                Assert.IsTrue(panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("save.Return")).interactable);
+                panel.Click(NavigationPanel.Row("save.history.toggle"));
+                panel.Click(NavigationPanel.Row("save.operation." + older.OperationId));
+                Assert.AreEqual(older.OperationId, controller.View.SelectedOperationId);
+                Assert.AreEqual(operation, controller.View.Result.OriginalLookup.Record.OperationId);
+                Assert.IsTrue(panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("save.operation." + older.OperationId)).isActiveAndEnabled);
+                Assert.IsTrue(panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("save.OriginalResult")).interactable);
+                controller.Refresh();
+                Assert.IsTrue(panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("save.operation." + older.OperationId)).isActiveAndEnabled);
+                panel.Click(NavigationPanel.Row("save.OriginalResult"));
+                Committed(controller.View);
+                Assert.AreEqual(older.OperationId, controller.View.Result.OriginalLookup.Record.OperationId);
+                Assert.AreEqual(older.CommitId, controller.View.Result.OriginalCommitId);
+                Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("save.operation." + operation)),
+                    "Changing the displayed result operation must collapse history even on the same route.");
+                Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("save.OriginalResult")));
+                Unchanged(r, head, files);
+
+                panel.Click(NavigationPanel.Row("save.history.toggle"));
+                panel.Click(NavigationPanel.Row("save.operation." + operation));
+                var staleQuery = panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("save.OriginalResult")).onClick;
+                var staleToggle = panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("save.history.toggle")).onClick;
+                using (var rebound = new PlayerNavigationController(r.Player, Budget()))
+                {
+                    panel.View.Bind(rebound, panel.Localization);
+                    Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("save.operation." + operation)),
+                        "A new binding must start with collapsed history even for the same result operation.");
+                    var reboundView = rebound.View;
+                    staleQuery.Invoke(); staleToggle.Invoke();
+                    Assert.AreSame(reboundView, rebound.View);
+                    Assert.AreEqual(older.OperationId, rebound.View.Result.OriginalLookup.Record.OperationId);
+                    Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("save.OriginalResult")));
+                    Unchanged(r, head, files);
+
+                    panel.Click(NavigationPanel.Row("save.history.toggle")); panel.Click(NavigationPanel.Row("save.OriginalResult"));
+                    Assert.AreEqual(operation, rebound.View.Result.OriginalLookup.Record.OperationId);
+                    Assert.AreEqual(commit, rebound.View.Result.OriginalCommitId);
+                    Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("save.operation." + operation)));
+                    panel.Click(NavigationPanel.Row("save.history.toggle"));
+                    var previousPageQuery = panel.Find<UnityEngine.UI.Button>(NavigationPanel.Row("save.OriginalResult")).onClick;
+                    panel.Click(NavigationPanel.Row("save.Return")); panel.Click(NavigationPanel.Row("navigation.Bag"));
+                    Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("bag.operation." + operation)));
+                    panel.Click(NavigationPanel.Row("bag.history.toggle"));
+                    Assert.IsNotNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("bag.operation." + operation)));
+                    var bagView = rebound.View;
+                    previousPageQuery.Invoke();
+                    Assert.AreSame(bagView, rebound.View); Assert.AreEqual(PlayerNavigationRoute.Bag, rebound.View.Route);
+                    panel.Click(NavigationPanel.Row("bag.history.toggle"));
+                    Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("bag.operation." + operation)));
+                    panel.Click(NavigationPanel.Row("bag.history.toggle"));
+                    panel.Click(NavigationPanel.Row("bag.operation." + operation));
+                    panel.Click(NavigationPanel.Row("navigation.OriginalResult"));
+                    Committed(rebound.View);
+                    Assert.AreEqual(operation, rebound.View.Result.OriginalLookup.Record.OperationId);
+                    Assert.IsNull(panel.Optional<UnityEngine.UI.Button>(NavigationPanel.Row("save.operation." + operation)),
+                        "Returning from Bag must not restore the previous page's expanded history.");
+                    Unchanged(r, head, files);
+                }
+            }
+        }
+
         [Test] public void UGUI_COPY_D04_ReasonMappingRequiresDomainAndStableAllowlistedCode()
         {
             Assert.AreEqual("fm.entry.binding_unsupported", NavigationBindings.ReasonKey(NavigationReasonDomain.Entry, "UnsupportedBinding"));

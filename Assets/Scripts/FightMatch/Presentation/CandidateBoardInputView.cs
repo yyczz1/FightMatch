@@ -328,7 +328,19 @@ namespace FightMatch.Presentation
         internal static KeyValuePair<string, string> Arg(string name, string value) => new KeyValuePair<string, string>(name, value);
         internal static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
         internal static string Number(System.Numerics.BigInteger value) => value.ToString(CultureInfo.InvariantCulture);
-        internal static string Hp(ExactRational value) => value.Denominator.IsOne ? Number(value.Numerator) : Number(value.Numerator) + "/" + Number(value.Denominator);
+        internal static string Hp(ExactRational value)
+        {
+            if (value.Denominator.IsOne) return Number(value.Numerator);
+            var remainder = value.Denominator; var twos = 0; var fives = 0;
+            while (remainder % 2 == 0) { remainder /= 2; twos++; }
+            while (remainder % 5 == 0) { remainder /= 5; fives++; }
+            // Recurring decimals stay exact and grouped, so current/max HP is unambiguous.
+            if (!remainder.IsOne) return "(" + Number(value.Numerator) + "/" + Number(value.Denominator) + ")";
+            var places = Math.Max(twos, fives);
+            var scaled = System.Numerics.BigInteger.Abs(value.Numerator) * System.Numerics.BigInteger.Pow(10, places) / value.Denominator;
+            var digits = Number(scaled).PadLeft(places + 1, '0');
+            return (value.Numerator.Sign < 0 ? "-" : "") + digits.Insert(digits.Length - places, ".").TrimEnd('0');
+        }
         internal static string Duration(ExactRational milliseconds)
         {
             if (milliseconds == null || milliseconds.Numerator.Sign < 0 || milliseconds.Denominator.Sign <= 0) return null;
