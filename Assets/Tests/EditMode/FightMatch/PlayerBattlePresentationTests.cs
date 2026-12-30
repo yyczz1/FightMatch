@@ -15,6 +15,137 @@ namespace FightMatch.Core.Tests
 {
     public sealed class PlayerBattlePresentationTests
     {
+        [TestCase(1882, 25, "75.28")]
+        [TestCase(2232, 25, "89.28")]
+        [TestCase(1, 8, "0.125")]
+        [TestCase(1, 40, "0.025")]
+        [TestCase(-3, 2, "-1.5")]
+        [TestCase(0, 25, "0")]
+        [TestCase(132, 1, "132")]
+        [TestCase(1, 3, "(1/3)")]
+        [TestCase(7, 6, "(7/6)")]
+        public void CH1_UI_ExactHpIsReadableWithoutRounding(int numerator, int denominator, string expected)
+        {
+            var hp = ExactRational.Create(numerator, denominator, new ExactMathBudget());
+            Assert.AreEqual(expected, BattleText.Hp(hp));
+            Assert.AreEqual(numerator * hp.Denominator, denominator * hp.Numerator);
+        }
+
+        [UnityTest]
+        public IEnumerator CH1_UI_ActiveBattleHasOnePhaseAndNoSettlementOrIdleSkip()
+        {
+            using (var r = new PlayerBattleRig())
+            {
+                yield return r.Ready();
+                foreach (var locale in new[] { LocaleId.En, LocaleId.ZhHans })
+                {
+                    r.Canvas.Localization.SetLocale(locale);
+                    Assert.IsNull(r.Page.Find<UnityEngine.UI.Button>("fm.action.victory.settle"));
+                    Assert.IsFalse(r.Page.Find<UnityEngine.UI.Button>("fm.action.battle.skip").gameObject.activeSelf);
+                    Assert.AreEqual(1, r.Canvas.Root.GetComponentsInChildren<LocalizedTmpText>(true).Count(x =>
+                        x.gameObject.activeInHierarchy && x.Key == "fm.battle.phase.label"));
+                }
+            }
+        }
+
+        [Test]
+        public void CH1_UI_NativeCommandsAndMembersFitTheShortestSupportedSafeArea()
+        {
+            using (var r = new UguiHostRig(true, bind: false))
+            {
+                var canvas = r.Root.GetComponentInChildren<UnityEngine.Canvas>(true);
+                canvas.GetComponent<UnityEngine.UI.CanvasScaler>().enabled = false;
+                canvas.renderMode = UnityEngine.RenderMode.WorldSpace; canvas.transform.localScale = UnityEngine.Vector3.one; canvas.scaleFactor = 1;
+                var fitter = r.Root.GetComponentInChildren<SafeAreaFitter>(true); fitter.enabled = false;
+                var safe = (UnityEngine.RectTransform)fitter.transform; safe.anchorMin = safe.anchorMax = UnityEngine.Vector2.zero;
+                safe.sizeDelta = new UnityEngine.Vector2(508, 920); r.Bind(); r.Enter();
+                var main = (UnityEngine.RectTransform)safe.Find("ScreenLayer/BattlePage/BattleContent/BottomHud/NormalHud/MainRow");
+                var members = (UnityEngine.RectTransform)main.Find("MemberStrip");
+                var commands = main.Find("CommandStrip").GetComponent<UnityEngine.UI.ScrollRect>();
+                var regions = new[] { "HudLayer/TopBar", "ScreenLayer/BattlePage/BattleContent/Stage",
+                    "ScreenLayer/BattlePage/BattleContent/BattleStatus", "ScreenLayer/BattlePage/BattleContent/BoardRegion",
+                    "ScreenLayer/BattlePage/BattleContent/BottomHud" }.Select(path => (UnityEngine.RectTransform)safe.Find(path)).ToArray();
+                System.Func<UnityEngine.RectTransform, UnityEngine.Rect> bounds = rect => {
+                    var corners = new UnityEngine.Vector3[4]; rect.GetWorldCorners(corners);
+                    var lower = safe.InverseTransformPoint(corners[0]); var upper = safe.InverseTransformPoint(corners[2]);
+                    return UnityEngine.Rect.MinMaxRect(lower.x, lower.y, upper.x, upper.y);
+                };
+                System.Action<float, float, float, float> assertLayout = (width, height, stageHeight, hudHeight) => {
+                    UnityEngine.Canvas.ForceUpdateCanvases();
+                    Assert.AreEqual(width, safe.rect.width, .08f); Assert.AreEqual(height, safe.rect.height, .08f);
+                    var board = UnityEngine.Mathf.Min(width, 508); var k = board / 508;
+                    var expected = new[] { 56 * k, stageHeight, 24 * k, board, hudHeight };
+                    for (var i = 0; i < regions.Length; i++)
+                    {
+                        var region = bounds(regions[i]);
+                        Assert.AreEqual(board, region.width, .08f, regions[i].name + " width");
+                        Assert.AreEqual(expected[i], region.height, .08f, regions[i].name + " height");
+                        AssertIqooRecoveryBounds(regions[i], safe);
+                        if (i != 0) Assert.AreEqual(bounds(regions[i - 1]).yMin, region.yMax, .08f, "Five contiguous, non-overlapping regions");
+                    }
+                    Assert.AreEqual(bounds(regions[3]), bounds(r.Board.rectTransform));
+                    Assert.AreEqual(UnityEngine.Vector3.one, r.Board.rectTransform.localScale, "Board hit coordinates must not acquire a second scale.");
+                    Assert.AreEqual(100 * k, bounds(main).height, .08f);
+                    Assert.AreEqual(492 * k, bounds(members).width, .08f); Assert.AreEqual(48 * k, bounds(members).height, .08f);
+                    Assert.AreEqual(492 * k, bounds((UnityEngine.RectTransform)commands.transform).width, .08f);
+                    Assert.AreEqual(48 * k, bounds((UnityEngine.RectTransform)commands.transform).height, .08f);
+                    Assert.AreEqual(4 * k, bounds(members).yMin - bounds((UnityEngine.RectTransform)commands.transform).yMax, .08f);
+                    Assert.IsFalse(safe.Find("SystemLayer/LayoutDiagnostic").gameObject.activeSelf);
+                };
+                // Independent expected dimensions at ordinary, compressed and scaled safe-area boundaries.
+                foreach (var size in new[] { new UnityEngine.Vector4(508, 920, 112, 220), new UnityEngine.Vector4(508, 880, 96, 196),
+                    new UnityEngine.Vector4(508, 850, 96, 166), new UnityEngine.Vector4(508, 830, 96, 146),
+                    new UnityEngine.Vector4(508, 812, 96, 128), new UnityEngine.Vector4(381, 609, 72, 96),
+                    new UnityEngine.Vector4(768, 920, 112, 220) })
+                {
+                    safe.sizeDelta = new UnityEngine.Vector2(size.x, size.y); assertLayout(size.x, size.y, size.z, size.w);
+                    AssertIqooRecoveryBounds(members, safe); AssertIqooRecoveryBounds((UnityEngine.RectTransform)commands.transform, safe);
+                    var memberCorners = new UnityEngine.Vector3[4]; members.GetWorldCorners(memberCorners);
+                    var commandCorners = new UnityEngine.Vector3[4]; commands.viewport.GetWorldCorners(commandCorners);
+                    Assert.GreaterOrEqual(memberCorners[0].y, commandCorners[1].y, "Commands must not overlap member selection.");
+                    Assert.GreaterOrEqual(commands.viewport.rect.width, 480, "Each long command fits the full-width viewport before scrolling.");
+                    foreach (var button in commands.content.GetComponentsInChildren<UnityEngine.UI.Button>())
+                    {
+                        var rect = (UnityEngine.RectTransform)button.transform;
+                        Assert.LessOrEqual(rect.rect.width, commands.viewport.rect.width);
+                        var range = commands.content.rect.width - commands.viewport.rect.width;
+                        var center = commands.content.InverseTransformPoint(rect.TransformPoint(rect.rect.center)).x - commands.content.rect.xMin;
+                        commands.horizontalNormalizedPosition = range <= 0 ? 0 : UnityEngine.Mathf.Clamp01((center - commands.viewport.rect.width / 2) / range);
+                        UnityEngine.Canvas.ForceUpdateCanvases(); AssertIqooRecoveryBounds(rect, commands.viewport);
+                    }
+                    commands.horizontalNormalizedPosition = 0;
+                }
+                safe.sizeDelta = new UnityEngine.Vector2(508, 812); assertLayout(508, 812, 96, 128);
+                var supportedSizes = regions.Select(x => x.rect.size).ToArray();
+                var supportedPositions = regions.Select(x => x.anchoredPosition).ToArray();
+                var supportedScales = regions.Select(x => x.localScale).ToArray(); var head = r.Head;
+                var files = CopyFiles(r.Storage.Files); var writes = r.Storage.SnapshotCreates;
+                safe.sizeDelta = new UnityEngine.Vector2(508, 811); UnityEngine.Canvas.ForceUpdateCanvases();
+                var interaction = safe.Find("ScreenLayer/BattlePage/BattleContent").GetComponent<UnityEngine.CanvasGroup>();
+                Assert.IsTrue(safe.Find("SystemLayer/LayoutDiagnostic").gameObject.activeSelf);
+                Assert.IsFalse(interaction.interactable); Assert.IsFalse(interaction.blocksRaycasts);
+                CollectionAssert.AreEqual(supportedSizes, regions.Select(x => x.rect.size), "Below 812, retain sizes instead of shrinking them.");
+                CollectionAssert.AreEqual(supportedPositions, regions.Select(x => x.anchoredPosition));
+                CollectionAssert.AreEqual(supportedScales, regions.Select(x => x.localScale));
+                Assert.AreSame(head, r.Head); Assert.AreEqual(writes, r.Storage.SnapshotCreates); SameFiles(files, r.Storage.Files);
+                safe.sizeDelta = new UnityEngine.Vector2(508, 812); assertLayout(508, 812, 96, 128);
+                Assert.IsTrue(interaction.interactable); Assert.IsTrue(interaction.blocksRaycasts);
+
+                // Real SafeAreaFitter converts a known long-screen pixel rect into controlled Canvas units.
+                // Actual GameView/CanvasScaler observation remains the separate Overlay layout case.
+                var factor = UnityEngine.Mathf.Sqrt(5);
+                var canvasRect = (UnityEngine.RectTransform)canvas.transform;
+                canvasRect.SetSizeWithCurrentAnchors(UnityEngine.RectTransform.Axis.Horizontal, 1080 / factor);
+                canvasRect.SetSizeWithCurrentAnchors(UnityEngine.RectTransform.Axis.Vertical, 2400 / factor);
+                canvas.transform.localScale = new UnityEngine.Vector3(factor, factor, 1); canvas.scaleFactor = factor;
+                fitter.Apply(new UnityEngine.Rect(32, 120, 1016, 2160), new UnityEngine.Vector2(1080, 2400));
+                assertLayout(1016 / factor, 2160 / factor, 224 / factor, 440 / factor);
+                var hotZone = new UnityEngine.Vector3[4]; ((UnityEngine.RectTransform)commands.transform).GetWorldCorners(hotZone);
+                Assert.AreEqual(96, hotZone[1].y - hotZone[0].y, .08f, "48 Canvas units retain the corresponding 96-pixel command height.");
+                Assert.AreSame(head, r.Head); Assert.AreEqual(writes, r.Storage.SnapshotCreates); SameFiles(files, r.Storage.Files);
+            }
+        }
+
         [Test]
         public void CH1_L5_RefreshQueriesUseIndependentBudgetsWithoutBusinessWrites()
         {
@@ -550,10 +681,12 @@ namespace FightMatch.Core.Tests
             using (var r = new PlayerBattleRig())
             {
                 yield return r.Ready();
+                Assert.IsNull(r.Page.Find<UnityEngine.UI.Button>("fm.action.victory.settle"));
                 r.Win(false); Assert.IsFalse(r.Page.Find<UnityEngine.UI.Button>("fm.action.victory.settle").interactable);
                 StringAssert.Contains("待结算", r.Page.Find<TMPro.TextMeshProUGUI>(FightMatchViewId.Row("battle-status")).text); Assert.IsNull(r.Page.Find<TMPro.TextMeshProUGUI>(FightMatchViewId.Row("receipt-title")));
                 r.Host.Playback.SkipToFinal(); Assert.IsTrue(r.Page.Find<UnityEngine.UI.Button>("fm.action.victory.settle").interactable);
                 var done = r.Settle(); Assert.IsNull(done.Battle.History);
+                Assert.IsNull(r.Page.Find<UnityEngine.UI.Button>("fm.action.victory.settle"));
                 BattleCopyAssert.Localized(r.Page, "receipt-title", r.Canvas.Localization, "fm.result.already_settled");
                 BattleCopyAssert.Localized(r.Page, "receipt-level", r.Canvas.Localization, "fm.result.level", BattleText.Arg("levelName", "第 1 关"));
                 foreach (var m in done.Receipt.Members)

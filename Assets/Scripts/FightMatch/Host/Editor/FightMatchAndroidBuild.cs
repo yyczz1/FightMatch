@@ -278,6 +278,78 @@ namespace FightMatch.Host.Editor
             Id(rect.gameObject, id);
             return dropdown;
         }
+        // Native, same-path UI repair. This entry does not rebuild the scene or publication.
+        public static void ApplyChapterOneUiLayout()
+        {
+            var root = PrefabUtility.LoadPrefabContents(UguiPrefab);
+            try
+            {
+                var guid = AssetDatabase.AssetPathToGUID(UguiPrefab);
+                var objects = root.GetComponentsInChildren<Transform>(true).Select(x => x.GetInstanceID()).ToArray();
+                Func<string, RectTransform> at = path => {
+                    var value = root.transform.Find("RuntimeCanvas/SafeAreaRoot/" + path) as RectTransform;
+                    Require(value != null, "Chapter UI existing rect: " + path); return value;
+                };
+                Action<RectTransform, float, float, float, float> box = (rect, x, y, width, height) => {
+                    rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.up;
+                    rect.anchoredPosition = new Vector2(x, -y); rect.sizeDelta = new Vector2(width, height);
+                    rect.localScale = Vector3.one;
+                };
+                foreach (var path in new[] {
+                    "PopupLayer/ConfirmationPopup/RootMask/NavigationConfirmationPanel",
+                    "SystemLayer/RecoveryScreen/RootMask/NavigationRecoveryPanel" })
+                {
+                    var panel = at(path); var scroll = panel.Find("BodyViewport").GetComponent<UnityEngine.UI.ScrollRect>();
+                    Require(scroll != null && scroll.content != null && scroll.viewport != null, "Chapter UI navigation body");
+                    var body = scroll.content.GetComponent<UnityEngine.UI.VerticalLayoutGroup>();
+                    Require(body != null, "Chapter UI navigation content owner"); body.childControlHeight = true;
+                    foreach (var name in new[] { "StateRows", "ChoiceRows" })
+                    {
+                        var section = scroll.content.Find(name) as RectTransform;
+                        Require(section != null && section.GetComponent<UnityEngine.UI.VerticalLayoutGroup>() != null,
+                            "Chapter UI navigation section " + name);
+                        var fitter = section.GetComponent<UnityEngine.UI.ContentSizeFitter>();
+                        Require(fitter != null, "Chapter UI existing navigation fitter");
+                        fitter.verticalFit = UnityEngine.UI.ContentSizeFitter.FitMode.Unconstrained;
+                        section.anchorMin = section.anchorMax = Vector2.up; section.pivot = new Vector2(.5f, 1);
+                    }
+                    scroll.StopMovement(); scroll.verticalNormalizedPosition = 1;
+                }
+                const string battle = "ScreenLayer/BattlePage/BattleContent/";
+                var main = at(battle + "BottomHud/NormalHud/MainRow");
+                Require(main.GetComponent<UnityEngine.UI.LayoutGroup>() == null, "Chapter UI explicit main-row geometry");
+                var members = at(battle + "BottomHud/NormalHud/MainRow/MemberStrip"); box(members, 8, 0, 492, 48);
+                for (var i = 0; i < 3; i++) box((RectTransform)members.Find("MemberSlot" + i), i * 168, 0, 152, 48);
+                var command = at(battle + "BottomHud/NormalHud/MainRow/CommandStrip"); box(command, 8, 52, 492, 48);
+                var commands = command.GetComponent<UnityEngine.UI.ScrollRect>();
+                Require(commands != null && commands.horizontal && !commands.vertical, "Chapter UI horizontal commands");
+                commands.content.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 48);
+                foreach (var name in new[] { "FixedBattleActions", "DynamicBattleActions" })
+                {
+                    var group = commands.content.Find(name).GetComponent<UnityEngine.UI.LayoutElement>();
+                    Require(group != null, "Chapter UI existing command group " + name);
+                    group.minWidth = group.preferredWidth = -1; group.flexibleWidth = 0;
+                    group.minHeight = group.preferredHeight = 48; group.flexibleHeight = 0;
+                }
+                commands.StopMovement(); commands.horizontalNormalizedPosition = 0;
+                var status = at(battle + "BattleStatus").GetComponent<UnityEngine.UI.HorizontalLayoutGroup>();
+                Require(status != null, "Chapter UI existing status layout"); status.childForceExpandWidth = true;
+                foreach (var name in new[] { "Phase", "PlaybackStage", "Beat" })
+                {
+                    var label = at(battle + "BattleStatus/" + name);
+                    var cell = label.GetComponent<UnityEngine.UI.LayoutElement>();
+                    Require(cell != null, "Chapter UI existing status cell");
+                    cell.minWidth = 0; cell.preferredWidth = 164; cell.flexibleWidth = 1;
+                    cell.minHeight = cell.preferredHeight = 24;
+                }
+                Require(objects.SequenceEqual(root.GetComponentsInChildren<Transform>(true).Select(x => x.GetInstanceID())),
+                    "Chapter UI preserves all existing objects");
+                Require(PrefabUtility.SaveAsPrefabAsset(root, UguiPrefab) != null, "Chapter UI prefab save");
+                Require(AssetDatabase.AssetPathToGUID(UguiPrefab) == guid, "Chapter UI preserves prefab GUID");
+                Debug.Log("ch1-ui-fix-20261230 applied navigation body ownership and full-width command layout to " + UguiPrefab);
+            }
+            finally { PrefabUtility.UnloadPrefabContents(root); }
+        }
         public static void ApplyFormationDropdownMaskCorrection()
         {
             var root = PrefabUtility.LoadPrefabContents(UguiPrefab);

@@ -154,7 +154,7 @@ namespace FightMatch.Presentation
                         BattleText.EnemyIntent(localization, enemy.Enemy, actor));
                 }
             }
-            if (state == null || frame == null || frame.Face == null)
+            if (!Controller.IsPlaying || state == null || frame == null || frame.Face == null)
             {
                 BattleText.Hide(beat); BattleText.Hide(stage);
             }
@@ -162,7 +162,8 @@ namespace FightMatch.Presentation
             {
                 BattleText.Beat(localization, frame, original).Bind(beat, localization);
                 var stageFact = original?.OrderedFacts.LastOrDefault(x => x.Index <= frame.OriginalFactIndex && x.Kind == CandidateBattleFactKind.Stage)?.Stage;
-                (stageFact == null ? BattleText.Phase(localization, frame.Phase) : BattleText.Stage(localization, stageFact, original.BeforeSnapshot)).Bind(stage, localization);
+                if (stageFact == null) BattleText.Hide(stage);
+                else BattleText.Stage(localization, stageFact, original.BeforeSnapshot).Bind(stage, localization);
             }
             // Diagnostic has exactly one producer: ReportSchedulingFailure. Its exception stays on the controller.
             var problem = Controller.Diagnostic != null ? BattleText.Reason(BattleTextDomain.Playback, "PlaybackInterrupted") :
@@ -172,6 +173,7 @@ namespace FightMatch.Presentation
                 Controller.IsPlaying && latest.BattleSnapshot?.Phase == BattlePhase.WonPendingSettlement ?
                 "fm.victory.playback.skip_button" : "fm.battle.playback.skip_button");
             skip.interactable = !closed && Controller.IsPlaying && inputView.DisplayLayoutSupported;
+            skip.gameObject.SetActive(!closed && Controller.IsPlaying);
             if (closed || !Controller.IsPlaying) { StopSchedule(); return; }
             if (ticking && scheduledGeneration == Controller.Generation) return;
             StopSchedule(); scheduledGeneration = Controller.Generation; ticking = true;
